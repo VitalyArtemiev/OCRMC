@@ -3,7 +3,7 @@
  * To change this template file, choose Tools | Templates
  * and open the template in the editor.
  */
-package artemiev.ocrmcproto
+package artemiev.ocrmc.matrix
 
 import java.lang.Math.abs
 import java.lang.Math.signum

@@ -1,4 +1,4 @@
-package artemiev.ocrmcproto
+package artemiev.ocrmc.matrix
 
 internal open class BaseResult
 

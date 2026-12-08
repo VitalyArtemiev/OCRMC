@@ -1,4 +1,4 @@
-package artemiev.ocrmcproto
+package artemiev.ocrmc.matrix
 
 import org.junit.Test
 
@@ -27,7 +27,7 @@ class TestMatrix {
         assertEquals(1.5, m.M[0, 0])
         assertEquals(2.5, m.M[0, 1])
 
-        s = "1.5/n" +
+        s = "1.5\n" +
                 "2.5"
         m = Matrix(s)
         assertEquals(2, m.Rows)

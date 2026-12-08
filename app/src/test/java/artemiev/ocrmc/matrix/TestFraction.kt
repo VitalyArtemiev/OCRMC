@@ -1,4 +1,4 @@
-package artemiev.ocrmcproto
+package artemiev.ocrmc.matrix
 
 import org.junit.Test
 
@@ -169,8 +169,8 @@ class TestFraction {
         assertEquals("", "-1/6", c.toString())
 
         var dd: Double = 15.67
-        System.out.println(dd.toByte())
+        System.out.println(dd.toInt().toByte())
         System.out.println(dd.toInt())
-        System.out.println(dd.toChar())
+        System.out.println(dd.toInt().toChar())
     }
 }

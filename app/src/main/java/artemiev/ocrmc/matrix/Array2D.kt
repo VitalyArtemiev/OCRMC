@@ -1,4 +1,4 @@
-package artemiev.ocrmcproto
+package artemiev.ocrmc.matrix
 
 abstract class Array2D/*<T> where T: Number*/ {
     abstract operator fun get(i: Int, j: Int): Any

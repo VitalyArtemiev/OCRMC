@@ -1,4 +1,4 @@
-package artemiev.ocrmcproto
+package artemiev.ocrmc.matrix
 
 import android.widget.EditText
 
@@ -26,16 +26,16 @@ class Matrix {
     }
 
     constructor(s: String) {
-        val lines = s.split("/n")
+        val lines = s.split("\n")
         Rows = lines.size
-        Cols = lines[0].split(" ", "/t").size
+        Cols = lines[0].split(" ", "\t").size
 
         if (s.contains("/")) {
             Mode = MatrixMode.mFraction
             M = Array2DFraction(Rows, Cols)
 
             for ((i, line) in lines.withIndex()) {
-                val elements = line.split(" ", "/t")
+                val elements = line.split(" ", "\t")
 
                 if (elements.size != Cols)
                     throw Exception("Invalid matrix: malformed columns")
@@ -46,10 +46,10 @@ class Matrix {
             }
         } else {
             Mode = MatrixMode.mDouble
-            M = Array2DDouble(Cols, Cols)
+            M = Array2DDouble(Rows, Cols)
 
             for ((i, line) in lines.withIndex()) {
-                val elements = line.split(" ", "/t")
+                val elements = line.split(" ", "\t")
 
                 if (elements.size != Cols)
                     throw Exception("Invalid matrix: malformed columns")

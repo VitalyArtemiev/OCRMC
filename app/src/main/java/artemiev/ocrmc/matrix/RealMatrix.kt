@@ -1,74 +1,72 @@
-package artemiev.ocrmcproto;
+package artemiev.ocrmc.matrix
 
-import android.widget.EditText;
+import android.widget.EditText
 
-public class RealMatrix extends BaseMatrix {
-    public double M[][];
+class RealMatrix : BaseMatrix {
+    lateinit var M: Array<DoubleArray>
 
-    public RealMatrix(int r, int c) {
-        Rows = r;
-        Cols = c;
-        M = new double[r][c];
+    constructor(r: Int, c: Int) {
+        Rows = r
+        Cols = c
+        M = Array(r) { DoubleArray(c) }
     }
 
-    public RealMatrix(EditText t) throws Exception {
-        Rows = t.getLineCount();
+    @Throws(Exception::class)
+    constructor(t: EditText) {
+        Rows = t.lineCount
 
-        String multiLines = t.getText().toString();
-        String[] Lines = multiLines.split("\n");
-        String[][] Elements = new String[Lines.length][];
+        val multiLines = t.text.toString()
+        val Lines = multiLines.split("\n".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
+        val Elements = Array(Lines.size) { emptyArray<String>() }
 
-        for (int i = 0; i < Lines.length; i++) {
-            Elements[i] = Lines[i].split(" ");
-            if (Elements[i].length > Cols)
-                Cols = Elements[i].length;
+        for (i in Lines.indices) {
+            Elements[i] = Lines[i].split(" ".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
+            if (Elements[i].size > Cols)
+                Cols = Elements[i].size
         }
 
         //Toast.makeText(getApplicationContext(), String.valueOf(Rows) + ' ' + String.valueOf(Cols), Toast.LENGTH_SHORT).show();
 
-        M = new double[Rows][Cols];
+        M = Array(Rows) { DoubleArray(Cols) }
 
-        for (int i = 0; i < Rows; i++)
-            for (int j = 0; j < Cols; j++) {
-                if (j < Elements[i].length)
+        for (i in 0 until Rows)
+            for (j in 0 until Cols) {
+                if (j < Elements[i].size)
                     try {
-                        M[i][j] = Double.valueOf(Elements[i][j]);
-                    } catch (NumberFormatException e) {
-                        throw new Exception("Malformed element");
+                        M[i][j] = java.lang.Double.parseDouble(Elements[i][j])
+                    } catch (e: NumberFormatException) {
+                        throw Exception("Malformed element")
                     }
                 else
-                    throw new Exception("Lacking matrix element");
+                    throw Exception("Lacking matrix element")
             }
     }
 
-    @Override
-    public void swapRow(int r1, int r2) {
-        double a[] = M[r2];
-        M[r2] = M[r1];
-        M[r1] = a;
+    override fun swapRow(r1: Int, r2: Int) {
+        val a = M[r2]
+        M[r2] = M[r1]
+        M[r1] = a
   /*for i= 0 to Col - 1 do
   M[r1, i]*= -1; //change sign so to not change det  */
     }
 
-    @Override
-    public RealMatrix copy() {
-        RealMatrix R = new RealMatrix(Rows, Cols);
-        for (int i = 0; i < Rows; i++)
-            System.arraycopy(M[i], 0, R.M[i], 0, Cols);
-        return R;
+    override fun copy(): RealMatrix {
+        val R = RealMatrix(Rows, Cols)
+        for (i in 0 until Rows)
+            System.arraycopy(M[i], 0, R.M[i], 0, Cols)
+        return R
     }
 
-    @Override
-    public String asString() {
-        String s = "";
-        for (int i = 0; i < Rows; i++) {
-            for (int j = 0; j < Cols; j++)
-                s += Double.toString(M[i][j]) + ' ';
+    override fun asString(): String {
+        var s = ""
+        for (i in 0 until Rows) {
+            for (j in 0 until Cols)
+                s += java.lang.Double.toString(M[i][j]) + ' '
 
             if (i != Rows - 1)
-                s += '\n';
+                s += '\n'
         }
-        return s;
+        return s
     }
 }
 /*
