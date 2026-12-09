@@ -8,9 +8,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
-        xmlns:app="http://schemas.android.com/apk/res-auto"
-        xmlns:tools="http://schemas.android.com/tools"
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
         android:id="@+id/main_content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -20,7 +18,7 @@
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
-            android:layout_height="567dp">
+            android:layout_height="match_parent">
 
             <ToggleButton
                 android:id="@+id/bToggleAction"
@@ -66,62 +64,121 @@
                 android:id="@+id/sOPChoice"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
                 android:layout_marginStart="8dp"
                 android:layout_marginTop="8dp"
+                android:layout_marginEnd="8dp"
                 android:entries="@array/matrixops"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
-            <EditText
-                android:id="@+id/tMatrixDisplay"
+            <!-- Per-matrix dimension wheels: rows then columns, left to right. -->
+            <artemiev.ocrmc.calculator.WheelPicker
+                android:id="@+id/npRowsA"
+                android:layout_width="64dp"
+                android:layout_height="96dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="4dp"
+                android:backgroundTintMode="add"
+                android:fadingEdge="horizontal|vertical"
+                android:fadingEdgeLength="@dimen/activity_vertical_margin"
+                android:rotationX="0"
+                android:rotationY="15"
+                android:showDividers="middle|beginning|end|none"
+                android:solidColor="@color/colorPrimaryDark"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/bInputA" />
+
+            <artemiev.ocrmc.calculator.WheelPicker
+                android:id="@+id/npColsA"
+                android:layout_width="64dp"
+                android:layout_height="96dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="4dp"
+                android:rotationX="0"
+                android:rotationY="15"
+                android:solidColor="@color/colorPrimaryDark"
+                app:layout_constraintStart_toEndOf="@+id/npRowsA"
+                app:layout_constraintTop_toBottomOf="@+id/bInputA" />
+
+            <artemiev.ocrmc.calculator.WheelPicker
+                android:id="@+id/npRowsB"
+                android:layout_width="64dp"
+                android:layout_height="96dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="8dp"
+                android:rotationY="-15"
+                android:solidColor="@color/colorPrimaryDark"
+                app:layout_constraintEnd_toStartOf="@+id/npColsB"
+                app:layout_constraintTop_toBottomOf="@+id/bInputB" />
+
+            <artemiev.ocrmc.calculator.WheelPicker
+                android:id="@+id/npColsB"
+                android:layout_width="64dp"
+                android:layout_height="96dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="8dp"
+                android:rotationY="-15"
+                android:solidColor="@color/colorPrimaryDark"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/bInputB" />
+
+            <artemiev.ocrmc.calculator.MatrixGridView
+                android:id="@+id/matrixGrid"
                 android:layout_width="353dp"
                 android:layout_height="252dp"
-                android:layout_marginTop="72dp"
-                android:background="@android:drawable/alert_light_frame"
-                android:ems="10"
-                android:hint="@string/input_your_matrix_here"
-                android:imeOptions="flagNoEnterAction"
-                android:singleLine="false"
+                android:layout_marginTop="8dp"
+                android:background="@color/colorPrimary"
+                android:backgroundTint="#FFFFFF"
+                android:backgroundTintMode="multiply"
+                android:clipToOutline="true"
+                android:fadingEdge="horizontal|vertical"
+                android:outlineAmbientShadowColor="#FF0000"
+                android:outlineProvider="bounds"
+                android:outlineSpotShadowColor="#FF0000"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintHorizontal_bias="0.502"
                 app:layout_constraintLeft_toLeftOf="parent"
                 app:layout_constraintRight_toRightOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/bResult" />
+                app:layout_constraintTop_toBottomOf="@+id/tMatrixTitle" />
 
-            <Spinner
-                android:id="@+id/sRows"
+            <ToggleButton
+                android:id="@+id/bViewToggle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
+                android:layout_marginTop="8dp"
+                android:checked="false"
+                android:textOff="Grid"
+                android:textOn="Text"
+                app:layout_constraintEnd_toStartOf="@+id/bFractionToggle"
+                app:layout_constraintHorizontal_bias="0.5"
+                app:layout_constraintHorizontal_chainStyle="packed"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/matrixGrid" />
+
+            <ToggleButton
+                android:id="@+id/bFractionToggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:dropDownWidth="48dp"
-                android:entries="@array/numcolrows"
-                app:layout_constraintBottom_toTopOf="@+id/tMatrixDisplay"
-                app:layout_constraintStart_toStartOf="@+id/tMatrixDisplay" />
-
-            <Spinner
-                android:id="@+id/sCols"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:layout_marginEnd="8dp"
-                android:dropDownWidth="48dp"
-                android:entries="@array/numcolrows"
-                app:layout_constraintBottom_toTopOf="@+id/tMatrixDisplay"
-                app:layout_constraintEnd_toEndOf="@+id/tMatrixDisplay" />
+                android:layout_marginTop="8dp"
+                android:checked="false"
+                android:textOff="0.5"
+                android:textOn="a/b"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toEndOf="@+id/bViewToggle"
+                app:layout_constraintTop_toBottomOf="@+id/matrixGrid" />
 
             <TextView
                 android:id="@+id/tMatrixTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
+                android:layout_marginTop="8dp"
                 android:text="@string/input"
-                app:layout_constraintBottom_toTopOf="@+id/sRows"
                 app:layout_constraintLeft_toLeftOf="parent"
-                app:layout_constraintRight_toRightOf="parent" />
+                app:layout_constraintRight_toRightOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/npColsR" />
 
             <ToggleButton
                 android:id="@+id/bResult"
@@ -135,17 +192,38 @@
                 app:layout_constraintRight_toRightOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/bToggleAction" />
 
+            <!-- Result dimension preview wheels (non-interactive). -->
+            <artemiev.ocrmc.calculator.WheelPicker
+                android:id="@+id/npRowsR"
+                android:layout_width="48dp"
+                android:layout_height="72dp"
+                android:layout_marginTop="4dp"
+                app:layout_constraintEnd_toStartOf="@+id/npColsR"
+                app:layout_constraintHorizontal_bias="0.5"
+                app:layout_constraintHorizontal_chainStyle="packed"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/bResult" />
+
+            <artemiev.ocrmc.calculator.WheelPicker
+                android:id="@+id/npColsR"
+                android:layout_width="48dp"
+                android:layout_height="72dp"
+                android:layout_marginTop="4dp"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toEndOf="@+id/npRowsR"
+                app:layout_constraintTop_toBottomOf="@+id/bResult" />
+
             <Button
                 android:id="@+id/bActivateOcr"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginBottom="16dp"
                 android:onClick="onClick"
                 android:text="@string/ocr"
+                app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toStartOf="@+id/bOpenBuffer"
                 app:layout_constraintHorizontal_bias="0.5"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/tMatrixDisplay" />
+                app:layout_constraintStart_toStartOf="parent" />
 
             <Button
                 android:id="@+id/bOpenBuffer"
@@ -162,51 +240,56 @@
         </androidx.constraintlayout.widget.ConstraintLayout>
     </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
-    <ScrollView
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:id="@+id/llDrawerLayout"
+        android:layout_width="220dp"
         android:layout_height="match_parent"
         android:background="?android:colorBackground"
-        android:layout_gravity="right">
+        android:layout_gravity="right"
+        android:orientation="vertical">
 
-        <LinearLayout
-            android:id="@+id/llDrawerLayout"
+        <TextView
             android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:orientation="vertical">
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:lineSpacingExtra="8sp"
+            android:text="@string/matrix_buffer"
+            android:textAlignment="center"
+            android:textAppearance="@style/TextAppearance.AppCompat.Button"
+            android:textSize="18sp"
+            android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:lineSpacingExtra="8sp"
-                android:text="@string/matrix_buffer"
-                android:textAlignment="center"
-                android:textAppearance="@style/TextAppearance.AppCompat.Button"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+        <!-- Only the matrix list scrolls; the buttons below stay pinned. -->
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
 
-            <Button
-                android:id="@+id/bAddToBuffer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/add_current_matrix" />
-
-            <Button
-                android:id="@+id/bClearBuffer"
+            <LinearLayout
+                android:id="@+id/llMatrixList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/clear_all" />
+                android:orientation="vertical" />
+        </ScrollView>
 
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="4dp"
-                android:background="@android:color/darker_gray" />
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:background="@android:color/darker_gray" />
 
+        <Button
+            android:id="@+id/bAddToBuffer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/add_current_matrix" />
 
-        </LinearLayout>
-    </ScrollView>
+        <Button
+            android:id="@+id/bClearBuffer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/clear_all" />
+
+    </LinearLayout>
     <!--app:menu="@menu/my_navigation_items" /> -->
 
 </androidx.drawerlayout.widget.DrawerLayout>
-
-

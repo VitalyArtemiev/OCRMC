@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#3F51B5</color>
-    <color name="colorPrimaryDark">#303F9F</color>
-    <color name="colorAccent">#FF4081</color>
+    <color name="colorPrimary">#4C61D5</color>
+    <color name="colorPrimaryDark">#7E4EFF</color>
+    <color name="colorAccent">#FF5D00</color>
+    <color name="wheel_output_text">#BF360C</color>
 </resources>

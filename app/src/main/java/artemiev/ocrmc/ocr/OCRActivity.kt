@@ -26,6 +26,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import artemiev.ocrmc.R
+import artemiev.ocrmc.ocr.detection.LiteRtMatrixDetector
 import artemiev.ocrmc.ocr.engine.MlKitOcrEngine
 import artemiev.ocrmc.ocr.engine.OcrEngine
 import com.google.android.material.snackbar.Snackbar
@@ -51,6 +52,8 @@ class OCRActivity : AppCompatActivity() {
 
     // Swappable recognition engine; ML Kit today, custom matrix model later.
     private val ocrEngine: OcrEngine = MlKitOcrEngine()
+    // YOLO26 matrix-element detector; null until the model ships in assets.
+    private var matrixDetector: LiteRtMatrixDetector? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
 
     // Helper objects for detecting taps and pinches.
@@ -69,6 +72,8 @@ class OCRActivity : AppCompatActivity() {
         previewView = findViewById(R.id.previewView)
         overlay = findViewById(R.id.ocrOverlay)
 
+        matrixDetector = LiteRtMatrixDetector.create(this)
+
         // read parameters from the intent used to launch the activity.
         useFlash = intent.getBooleanExtra(UseFlash, false)
 
@@ -84,7 +89,7 @@ class OCRActivity : AppCompatActivity() {
         gestureDetector = GestureDetector(this, CaptureGestureListener())
         scaleGestureDetector = ScaleGestureDetector(this, ScaleListener())
 
-        Snackbar.make(overlay, "Tap to capture. Pinch/Stretch to zoom",
+        Snackbar.make(overlay, "Align the matrix inside the frame, then tap text to capture. Pinch to zoom",
                 Snackbar.LENGTH_LONG)
                 .show()
     }
@@ -175,6 +180,13 @@ class OCRActivity : AppCompatActivity() {
         val bitmap = imageProxy.toBitmap()
         val rotation = imageProxy.imageInfo.rotationDegrees
         imageProxy.close()
+
+        // Exercises the full YOLO26 pipeline (load, letterbox, inference,
+        // decode, NMS) whenever the model is present; detections feed the
+        // overlay once MatrixReconstructor is implemented.
+        matrixDetector?.detect(bitmap, rotation) { detections ->
+            Log.d(TAG, "Matrix model detected ${detections.size} elements")
+        }
 
         ocrEngine.recognize(bitmap, rotation) { blocks ->
             // The engine reports boxes in the upright (rotated) image space.
@@ -285,6 +297,7 @@ class OCRActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         ocrEngine.close()
+        matrixDetector?.close()
         analysisExecutor.shutdown()
     }
 }

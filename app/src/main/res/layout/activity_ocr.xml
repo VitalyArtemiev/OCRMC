@@ -11,6 +11,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <artemiev.ocrmc.ocr.AlignmentFrameView
+        android:id="@+id/alignmentFrame"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
     <artemiev.ocrmc.ocr.OcrOverlayView
         android:id="@+id/ocrOverlay"
         android:layout_width="match_parent"
