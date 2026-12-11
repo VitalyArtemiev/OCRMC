@@ -17,27 +17,38 @@ import kotlin.math.min
 /**
  * Runs the YOLO26 matrix-element model through LiteRT.
  *
- * The model is expected as an Ultralytics-style TFLite export in the app
- * assets ([MODEL_FILE]): RGB input [1, size, size, 3] normalized to 0..1 and
- * an output of either [1, 4 + classes, boxes] or [1, boxes, 4 + classes] -
- * both layouts are decoded. Lock the layout and the [MatrixElement] class
- * order to the final export once the model is trained.
+ * Expects an Ultralytics `format="litert"` export ([MODEL_FILE]): a float
+ * NCHW input of planar RGB normalized to 0..1, and one of three output
+ * layouts, auto-detected from the tensor shape:
+ *
+ *  - [1, N, 6]           end-to-end (NMS-free) head: x1, y1, x2, y2, score, class
+ *  - [1, 4 + classes, M] classic head, channels-first
+ *  - [1, M, 4 + classes] classic head, boxes-first (needs NMS)
+ *
+ * Lock the [MatrixElement] class order to the training class list once the
+ * final training metadata is available.
  */
 class LiteRtMatrixDetector private constructor(
     private val interpreter: Interpreter,
     private val inputSize: Int,
     private val channelsFirst: Boolean,
     private val boxCount: Int,
-    private val classCount: Int
+    private val classCount: Int,
+    private val endToEnd: Boolean
 ) : MatrixDetector {
+
+    private var loggedCoordConvention = false
+
+    @Volatile
+    private var closed = false
 
     companion object {
         private const val TAG = "LiteRtMatrixDetector"
-        const val MODEL_FILE = "matrix_yolo26.tflite"
+        const val MODEL_FILE = "yolo26n.tflite"
         private const val CONFIDENCE_THRESHOLD = 0.35f
         private const val IOU_THRESHOLD = 0.45f
 
-        /** True once the model file has been added to the app's assets. */
+        /** True once the model file is present in the app's assets. */
         fun isAvailable(context: Context): Boolean =
             try {
                 context.assets.open(MODEL_FILE).close()
@@ -62,26 +73,50 @@ class LiteRtMatrixDetector private constructor(
 
             val inputShape = interpreter.getInputTensor(0).shape()
             val outputShape = interpreter.getOutputTensor(0).shape()
-            val inputSize = if (inputShape.size == 4) inputShape[1] else 640
 
-            // Output is either [1, 4 + classes, boxes] or [1, boxes, 4 + classes].
+            // NCHW [1, 3, H, W] (litert export) or NHWC [1, H, W, 3] (legacy).
+            val inputSize = when {
+                inputShape.size == 4 && inputShape[1] == 3 -> inputShape[2]
+                inputShape.size == 4 -> inputShape[1]
+                else -> 640
+            }
+
             val channelsFirst = outputShape[1] < outputShape[2]
             val channels = if (channelsFirst) outputShape[1] else outputShape[2]
             val boxCount = if (channelsFirst) outputShape[2] else outputShape[1]
+            val endToEnd = channels == 6
 
-            Log.i(TAG, "Model loaded: input $inputSize px, $boxCount boxes, ${channels - 4} classes")
+            val classCount =
+                if (endToEnd) MatrixElement.entries.size
+                else channels - 4
+
+            Log.i(
+                TAG,
+                "Model loaded: input ${inputShape.contentToString()}, " +
+                    "output ${outputShape.contentToString()}, " +
+                    (if (endToEnd) "end-to-end head" else "$classCount classes, NMS")
+            )
             return LiteRtMatrixDetector(
-                interpreter, inputSize, channelsFirst, boxCount, channels - 4
+                interpreter, inputSize, channelsFirst, boxCount, classCount, endToEnd
             )
         }
     }
 
     override fun detect(bitmap: Bitmap, rotationDegrees: Int, onResult: (List<Detection>) -> Unit) {
+        if (closed)
+            return
         val upright = if (rotationDegrees == 0) bitmap else rotate(bitmap, rotationDegrees)
 
-        val scale = min(inputSize.toFloat() / upright.width, inputSize.toFloat() / upright.height)
-        val scaledW = (upright.width * scale).toInt()
-        val scaledH = (upright.height * scale).toInt()
+        // Analyze only the center square: the user aligns the matrix with the
+        // on-screen frame, and a square crop wastes none of the model input.
+        val side = min(upright.width, upright.height)
+        val cropLeft = (upright.width - side) / 2
+        val cropTop = (upright.height - side) / 2
+        val crop = Bitmap.createBitmap(upright, cropLeft, cropTop, side, side)
+
+        val scale = inputSize.toFloat() / side
+        val scaledW = (crop.width * scale).toInt()
+        val scaledH = (crop.height * scale).toInt()
         val padX = (inputSize - scaledW) / 2f
         val padY = (inputSize - scaledH) / 2f
 
@@ -89,23 +124,22 @@ class LiteRtMatrixDetector private constructor(
         val letterboxed = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
         letterboxed.eraseColor(Color.rgb(114, 114, 114))
         Canvas(letterboxed).drawBitmap(
-            Bitmap.createScaledBitmap(upright, scaledW, scaledH, true), padX, padY, null
+            Bitmap.createScaledBitmap(crop, scaledW, scaledH, true), padX, padY, null
         )
 
         val pixels = IntArray(inputSize * inputSize)
         letterboxed.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
 
+        // Planar CHW: one float plane per channel, normalized to 0..1.
         val input = ByteBuffer.allocateDirect(4 * inputSize * inputSize * 3)
             .order(ByteOrder.nativeOrder())
         val inputFloats = input.asFloatBuffer()
-        for (p in pixels) {
-            inputFloats.put(((p shr 16) and 0xFF) / 255f)
-            inputFloats.put(((p shr 8) and 0xFF) / 255f)
-            inputFloats.put((p and 0xFF) / 255f)
-        }
+        for (p in pixels) inputFloats.put(((p shr 16) and 0xFF) / 255f)
+        for (p in pixels) inputFloats.put(((p shr 8) and 0xFF) / 255f)
+        for (p in pixels) inputFloats.put((p and 0xFF) / 255f)
         input.rewind()
 
-        val channels = 4 + classCount
+        val channels = if (endToEnd) 6 else 4 + classCount
         val output = ByteBuffer.allocateDirect(4 * channels * boxCount)
             .order(ByteOrder.nativeOrder())
         interpreter.run(input, output)
@@ -114,18 +148,44 @@ class LiteRtMatrixDetector private constructor(
         output.rewind()
         output.asFloatBuffer().get(raw)
 
-        onResult(decode(raw, scale, padX, padY, upright))
+        onResult(decode(raw, scale, padX, padY, cropLeft, cropTop, upright))
     }
 
-    /** Decodes boxes and class scores, undoing the letterbox back to image space. */
+    /** Decodes boxes and scores, undoing the letterbox back to image space. */
     private fun decode(
-        raw: FloatArray, scale: Float, padX: Float, padY: Float, image: Bitmap
+        raw: FloatArray, scale: Float, padX: Float, padY: Float,
+        cropLeft: Int, cropTop: Int, image: Bitmap
     ): List<Detection> {
+        if (endToEnd) {
+            // Rows of x1, y1, x2, y2, score, class in letterboxed coordinates.
+            val coordScale = coordinateScale { i, ch -> raw[i * 6 + ch] }
+            val detections = ArrayList<Detection>()
+            for (box in 0 until boxCount) {
+                val base = box * 6
+                val score = raw[base + 4]
+                if (score < CONFIDENCE_THRESHOLD)
+                    continue
+
+                val left = (cropLeft + (raw[base] * coordScale - padX) / scale).toInt().coerceIn(0, image.width)
+                val top = (cropTop + (raw[base + 1] * coordScale - padY) / scale).toInt().coerceIn(0, image.height)
+                val right = (cropLeft + (raw[base + 2] * coordScale - padX) / scale).toInt().coerceIn(0, image.width)
+                val bottom = (cropTop + (raw[base + 3] * coordScale - padY) / scale).toInt().coerceIn(0, image.height)
+                val classId = raw[base + 5].toInt()
+
+                detections.add(
+                    Detection(Rect(left, top, right, bottom), MatrixElement.fromClassId(classId), score)
+                )
+            }
+            return detections
+        }
+
         val channels = 4 + classCount
 
         fun at(channel: Int, box: Int): Float =
             if (channelsFirst) raw[channel * boxCount + box]
             else raw[box * channels + channel]
+
+        val coordScale = coordinateScale { i, ch -> at(ch, i) }
 
         val candidates = ArrayList<Detection>()
         for (box in 0 until boxCount) {
@@ -141,11 +201,11 @@ class LiteRtMatrixDetector private constructor(
             if (bestScore < CONFIDENCE_THRESHOLD)
                 continue
 
-            // Center-x/y and width/height in letterboxed pixels back to the image.
-            val cx = (at(0, box) - padX) / scale
-            val cy = (at(1, box) - padY) / scale
-            val w = at(2, box) / scale
-            val h = at(3, box) / scale
+            // Center-x/y and width/height back to the full image.
+            val cx = cropLeft + (at(0, box) * coordScale - padX) / scale
+            val cy = cropTop + (at(1, box) * coordScale - padY) / scale
+            val w = at(2, box) * coordScale / scale
+            val h = at(3, box) * coordScale / scale
 
             val rect = Rect(
                 (cx - w / 2f).toInt().coerceIn(0, image.width),
@@ -159,7 +219,26 @@ class LiteRtMatrixDetector private constructor(
         return nms(candidates)
     }
 
-    /** Per-class non-maximum suppression. */
+    /**
+     * The litert export may emit box coordinates normalized to 0..1
+     * (_NormalizeCoords) instead of input pixels; adapt to either convention
+     * and log the detected one once.
+     */
+    private inline fun coordinateScale(at: (Int, Int) -> Float): Float {
+        var maxCoord = 0f
+        for (box in 0 until boxCount)
+            for (ch in 0 until 4)
+                maxCoord = max(maxCoord, at(box, ch))
+
+        val coordScale = if (maxCoord <= 2f) inputSize.toFloat() else 1f
+        if (!loggedCoordConvention) {
+            loggedCoordConvention = true
+            Log.i(TAG, "Output coords max $maxCoord -> scale factor $coordScale")
+        }
+        return coordScale
+    }
+
+    /** Per-class non-maximum suppression (classic heads only). */
     private fun nms(detections: List<Detection>): List<Detection> {
         val kept = ArrayList<Detection>()
         val remaining = detections.sortedByDescending { it.score }.toMutableList()
@@ -189,6 +268,9 @@ class LiteRtMatrixDetector private constructor(
     }
 
     override fun close() {
+        if (closed)
+            return
+        closed = true
         interpreter.close()
     }
 }

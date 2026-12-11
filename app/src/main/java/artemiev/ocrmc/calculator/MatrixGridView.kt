@@ -67,6 +67,16 @@ class MatrixGridView @JvmOverloads constructor(
     private val maxCellHeight = dp(52f)
     private val minCellWidth = dp(24f)
 
+    private val normalTextColor = TypedValue().let { tv ->
+        if (context.theme.resolveAttribute(android.R.attr.textColorPrimary, tv, true)) {
+            if (tv.resourceId != 0) ContextCompat.getColor(context, tv.resourceId) else tv.data
+        } else Color.DKGRAY
+    }
+    private val pendingTextColor = ContextCompat.getColor(context, R.color.colorAccent)
+
+    // Cells (row * PENDING_STRIDE + col) shown as orange zeroes until edited.
+    private val pendingCells = mutableSetOf<Int>()
+
     private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = bracketStroke
@@ -143,6 +153,7 @@ class MatrixGridView @JvmOverloads constructor(
         cells = Array(rows) { r ->
             Array(cols) { c ->
                 createCell().also { cell ->
+                    cell.tag = r * PENDING_STRIDE + c
                     if (r < oldRows && c < oldCols)
                         setCellText(cell, old[r][c].text ?: "")
                     else
@@ -174,6 +185,8 @@ class MatrixGridView @JvmOverloads constructor(
             if (hasFocus) {
                 focusedCell = cell
                 freshEntry = true
+                // Focusing a pending cell counts as the user taking over.
+                (cell.tag as? Int)?.let { pendingCells.remove(it) }
                 renderCell(cell)
                 if (displayMode == Mode.FRACTION)
                     showKeypad()
@@ -258,6 +271,9 @@ class MatrixGridView @JvmOverloads constructor(
     }
 
     private fun renderCell(cell: EditText) {
+        cell.setTextColor(
+            if (cell.tag as? Int in pendingCells) pendingTextColor else normalTextColor
+        )
         val text = cell.text?.toString() ?: ""
         val fraction = FRACTION.matchEntire(text)
 
@@ -381,10 +397,6 @@ class MatrixGridView @JvmOverloads constructor(
     fun textValues(): Array<Array<String>> =
         Array(rows) { r -> Array(cols) { c -> cells[r][c].text?.toString() ?: "" } }
 
-    /** Rows on lines, cells separated by spaces - the format the matrix classes parse. */
-    fun toMatrixText(): String =
-        textValues().joinToString("\n") { it.joinToString(" ") }
-
     /** The free-form editor's content (only meaningful in text mode). */
     fun rawText(): String = textEntry.text?.toString() ?: ""
 
@@ -418,6 +430,7 @@ class MatrixGridView @JvmOverloads constructor(
 
     /** Shows [values] (nulls become the mode's zero), resizing the grid to fit. */
     fun setValues(values: Array<Array<Any?>>) {
+        pendingCells.clear()
         setDimensions(values.size, values.maxOfOrNull { it.size } ?: 0)
         for (r in 0 until rows)
             for (c in 0 until cols)
@@ -431,6 +444,7 @@ class MatrixGridView @JvmOverloads constructor(
      * or tabs, resizing the grid to match.
      */
     fun loadFromText(text: String) {
+        pendingCells.clear()
         val parsed = text.split('\n')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -449,8 +463,21 @@ class MatrixGridView @JvmOverloads constructor(
             textEntry.setText(text)
     }
 
+    /**
+     * Marks cells as pending (other_member detections): they render as orange
+     * zeroes until the user focuses them, then turn into normal input.
+     */
+    fun setPendingCells(positions: Collection<Pair<Int, Int>>) {
+        pendingCells.clear()
+        pendingCells.addAll(positions.map { (r, c) -> r * PENDING_STRIDE + c })
+        for (r in 0 until rows)
+            for (c in 0 until cols)
+                renderCell(cells[r][c])
+    }
+
     /** Fills every cell with the mode's zero without changing the grid size. */
     fun clear() {
+        pendingCells.clear()
         for (r in 0 until rows)
             for (c in 0 until cols)
                 setCellText(cells[r][c], zeroText())
@@ -626,6 +653,8 @@ class MatrixGridView @JvmOverloads constructor(
         /** Structural input shapes per mode, used by the filter and keypad. */
         private val FRACTION_INPUT = Regex("-?\\d{0,9}(/\\d{0,9})?")
         private val DECIMAL_INPUT = Regex("-?\\d*\\.?\\d*")
+
+        private const val PENDING_STRIDE = 1000
     }
 
     private fun dp(value: Float): Float =

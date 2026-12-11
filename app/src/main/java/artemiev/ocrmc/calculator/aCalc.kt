@@ -2,12 +2,6 @@ package artemiev.ocrmc.calculator
 
 import android.app.Activity
 import android.content.Intent
-import androidx.appcompat.app.AlertDialog
-import androidx.core.content.ContextCompat
-import androidx.core.view.GravityCompat
-import androidx.drawerlayout.widget.DrawerLayout
-import androidx.appcompat.app.AppCompatActivity
-
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -16,7 +10,6 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-
 import android.widget.AdapterView
 import android.widget.Button
 import android.widget.EditText
@@ -24,12 +17,13 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
-
 import android.widget.Toast
 import android.widget.ToggleButton
-
-import java.util.ArrayList
-
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import artemiev.ocrmc.R
 import artemiev.ocrmc.ocr.OCRActivity
 import fraction.Fraction
@@ -44,6 +38,7 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
     companion object {
         private const val TAG = "Calc Activity"
         private const val RC_OCR_CAPTURE = 9003
+        private val DECIMAL_TOKEN = Regex("-?\\d+\\.\\d+")
     }
 
     private lateinit var bInputA: ToggleButton
@@ -70,10 +65,12 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
     private var A: Matrix? = null
     private var B: Matrix? = null
     private var C: Matrix? = null
-    private lateinit var MatrixBuffer: ArrayList<Matrix>
-    private lateinit var MatrixIndices: ArrayList<Int>
-    private lateinit var RenameIndices: ArrayList<Int>
-    private lateinit var BufferRows: ArrayList<View>
+
+    // Stored matrices and the ids of their drawer buttons, index-aligned.
+    private val matrixBuffer = mutableListOf<Matrix>()
+    private val matrixButtonIds = mutableListOf<Int>()
+    private val renameButtonIds = mutableListOf<Int>()
+    private val bufferRows = mutableListOf<View>()
 
     // Each matrix's own dimensions. The wheels under the A and B buttons are
     // the editors for these values; comparing against them separates user
@@ -82,6 +79,13 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
     private var aCols = 3
     private var bRows = 3
     private var bCols = 3
+
+    /** Which of B's wheels are dictated by A for the current operation. */
+    private enum class DimensionLock { NONE, ROWS, BOTH }
+
+    private enum class DisplayState { InputA, InputB, Result }
+
+    private var displayState = DisplayState.InputA
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,11 +105,6 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
 
         bFractionToggle = findViewById(R.id.bFractionToggle)
         bFractionToggle.setOnClickListener(this)
-
-        MatrixBuffer = ArrayList<Matrix>()
-        MatrixIndices = ArrayList<Int>()
-        RenameIndices = ArrayList<Int>()
-        BufferRows = ArrayList<View>()
 
         bInputA = findViewById(R.id.bInputA)
         bInputA.setOnClickListener(this)
@@ -158,8 +157,10 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
         npColsB.onValueChanged = { _, fromUser -> if (fromUser) onBDimensionsChanged() }
 
         matrixGrid.setDimensions(aRows, aCols)
-        applyLockToB()
+        syncWheelLinks()
     }
+
+    // --- dimension wheels ---------------------------------------------------
 
     private fun configureWheel(np: WheelPicker) {
         np.minValue = 1
@@ -172,23 +173,20 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
             np.setValue(value)
     }
 
-    /** Which of B's wheels are dictated by A for the current operation. */
-    private enum class DimensionLock { NONE, ROWS, BOTH }
-
     private fun dimensionLock(): DimensionLock =
-        when (sOPChoice.selectedItem as String) {
+        when (currentOperation()) {
             "Sum" -> DimensionLock.BOTH
             "Mul" -> DimensionLock.ROWS
             else -> DimensionLock.NONE
         }
 
     /**
-     * Enforces B's constraints. Locked wheels are greyed out and follow A:
-     * linked wheels mirror A's scroll position every frame, so they spin in
-     * perfect sync while A is dragged; on lock changes they glide into place.
+     * Rewires every wheel link for the current operation. Locked B wheels
+     * are greyed out and mirror A's scroll position every frame, so they spin
+     * in perfect sync while A is dragged; on lock changes they glide into
+     * place. The result wheels preview the output dimensions the same way.
      */
-    private fun applyLockToB() {
-        // Rewire all wheel links from scratch for the current operation.
+    private fun syncWheelLinks() {
         npRowsA.clearFollowers()
         npColsA.clearFollowers()
         npRowsB.clearFollowers()
@@ -218,8 +216,7 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
             }
         }
 
-        // The result wheels preview the output dimensions: they mirror the
-        // input wheels that determine them for the current operation.
+        // The result wheels mirror the input wheels that determine them.
         when (currentOperation()) {
             "Mul" -> {
                 npRowsA.addFollower(npRowsR)
@@ -245,7 +242,7 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
             }
         }
 
-        if (State == eMatrixState.sInputB)
+        if (displayState == DisplayState.InputB)
             matrixGrid.setDimensions(bRows, bCols)
     }
 
@@ -272,9 +269,9 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
             DimensionLock.NONE -> {}
         }
 
-        if (State == eMatrixState.sInputA)
+        if (displayState == DisplayState.InputA)
             matrixGrid.setDimensions(aRows, aCols)
-        if (State == eMatrixState.sInputB)
+        if (displayState == DisplayState.InputB)
             matrixGrid.setDimensions(bRows, bCols)
     }
 
@@ -288,7 +285,7 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
         bRows = rows
         bCols = cols
 
-        if (State == eMatrixState.sInputB)
+        if (displayState == DisplayState.InputB)
             matrixGrid.setDimensions(bRows, bCols)
     }
 
@@ -300,145 +297,108 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
         val r = rows.coerceIn(1, 12)
         val c = cols.coerceIn(1, 12)
 
-        if (State == eMatrixState.sInputA) {
+        if (displayState == DisplayState.InputA) {
             aRows = r
             aCols = c
             setWheel(npRowsA, r)
             setWheel(npColsA, c)
-            applyLockToB()
+            syncWheelLinks()
             matrixGrid.setDimensions(r, c)
-        } else if (State == eMatrixState.sInputB) {
+        } else if (displayState == DisplayState.InputB) {
             bRows = r
             bCols = c
             setWheel(npRowsB, r)
             setWheel(npColsB, c)
-            applyLockToB()
+            syncWheelLinks()
         }
     }
+
+    // --- operation choice ---------------------------------------------------
 
     override fun onItemSelected(adapterView: AdapterView<*>?, view: View?, i: Int, l: Long) {
-        //Toast.makeText(getApplicationContext(), (String) sOPChoice.getSelectedItem(), Toast.LENGTH_SHORT).show();
-        when (sOPChoice.selectedItem as String) {
-            "Sum" -> {
-                bInputB.visibility = View.VISIBLE
-                bToggleAction.visibility = View.VISIBLE
-                bToggleAction.setTextOff("+")
-                bToggleAction.setTextOn("-")
-                bToggleAction.isChecked = false
-                bToggleAction.isEnabled = true
-            }
+        val op = currentOperation()
+        val binary = op == "Sum" || op == "Mul"
 
-            "Mul" -> {
-                bInputB.visibility = View.VISIBLE
-                bToggleAction.visibility = View.VISIBLE
-                bToggleAction.setTextOff("*")
-                bToggleAction.isChecked = false
-                bToggleAction.isEnabled = false
-            }
+        bInputB.visibility = if (binary) View.VISIBLE else View.INVISIBLE
+        bToggleAction.visibility = View.VISIBLE
+        bToggleAction.isChecked = false
+        bToggleAction.isEnabled = op == "Sum"
 
-            "Pow" -> {
-                bInputB.visibility = View.INVISIBLE
-                bToggleAction.visibility = View.VISIBLE
-                bToggleAction.setTextOff("^")
-                bToggleAction.isChecked = false
-                bToggleAction.isEnabled = false
-            }
-
-            "Transp" -> {
-                bInputB.visibility = View.INVISIBLE
-                bToggleAction.visibility = View.VISIBLE
-                bToggleAction.setTextOff("T")
-                bToggleAction.isChecked = false
-                bToggleAction.isEnabled = false
-            }
-
-            "Det" -> {
-                bInputB.visibility = View.INVISIBLE
-                bToggleAction.visibility = View.VISIBLE
-                bToggleAction.setTextOff("det")
-                bToggleAction.isChecked = false
-                bToggleAction.isEnabled = false
-            }
-
-            "REF" -> {
-                bInputB.visibility = View.INVISIBLE
-                bToggleAction.visibility = View.VISIBLE
-                bToggleAction.setTextOff("REF")
-                bToggleAction.isChecked = false
-                bToggleAction.isEnabled = false
-            }
-
+        if (op == "Sum") {
+            bToggleAction.setTextOn("-")
+            bToggleAction.setTextOff("+")
+        } else {
+            bToggleAction.setTextOff(
+                when (op) {
+                    "Mul" -> "*"
+                    "Pow" -> "^"
+                    "Transp" -> "T"
+                    "Det" -> "det"
+                    else -> "REF"
+                }
+            )
         }
 
-        applyLockToB()
+        syncWheelLinks()
     }
 
-    override fun onNothingSelected(adapterView: AdapterView<*>?) {
+    override fun onNothingSelected(adapterView: AdapterView<*>?) = Unit
 
-    }
+    private fun currentOperation(): String =
+        sOPChoice.selectedItem as String
 
-    private enum class eMatrixState {
-        sInputA,
-        sInputB,
-        sResult
-    }
+    // --- display state ------------------------------------------------------
 
-    private var State = eMatrixState.sInputA
-
-    private fun ChangeState(s: eMatrixState) {
+    /**
+     * Parses the matrix the user was editing, then shows the target state.
+     * The stored A/B therefore always matches the grid the user last saw.
+     */
+    private fun changeState(state: DisplayState) {
         try {
-            when (State) {
-                eMatrixState.sInputA -> {
-                    A = gridMatrixText().toMatrix()
-                }
-
-                eMatrixState.sInputB -> {
-                    B = gridMatrixText().toMatrix()
-                }
-
-                eMatrixState.sResult -> {
-
-                }
+            when (displayState) {
+                DisplayState.InputA -> A = gridMatrixText().toMatrix()
+                DisplayState.InputB -> B = gridMatrixText().toMatrix()
+                DisplayState.Result -> {}
             }
         } catch (e: Exception) {
             Toast.makeText(applicationContext, e.message, Toast.LENGTH_SHORT).show()
         }
 
-        when (s) {
-            eMatrixState.sInputA -> {
+        when (state) {
+            DisplayState.InputA -> {
                 tMatrixTitle.text = "Input matrix A"
                 bInputB.isChecked = false
                 bResult.isChecked = false
-
                 displayMatrix(A, aRows, aCols)
             }
 
-            eMatrixState.sInputB -> {
+            DisplayState.InputB -> {
                 tMatrixTitle.text = "Input matrix B"
                 bInputA.isChecked = false
                 bResult.isChecked = false
-
                 displayMatrix(B, bRows, bCols)
             }
 
-            eMatrixState.sResult -> {
-                Calculate()
+            DisplayState.Result -> {
+                calculate()
                 tMatrixTitle.text = "Resulting matrix:"
                 bInputA.isChecked = false
                 bInputB.isChecked = false
                 bResult.isChecked = true
 
                 syncDisplayMode(C?.mode)
-                if (C != null && C!!.rows > 0) {
-                    matrixGrid.setValues(valuesOf(C!!))
-                    setWheel(npRowsR, C!!.rows)
-                    setWheel(npColsR, C!!.cols)
-                } else
+                val result = C
+                if (result != null && result.rows > 0) {
+                    matrixGrid.setValues(valuesOf(result))
+                    setWheel(npRowsR, result.rows)
+                    setWheel(npColsR, result.cols)
+                } else {
                     matrixGrid.clear()
+                }
             }
         }
-        State = s
-        applyLockToB()
+        displayState = state
+        syncWheelLinks()
     }
 
     /** Cell values of a matrix for display, Doubles and Fractions alike. */
@@ -482,137 +442,115 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
             }
         }
 
+    // --- click handling -----------------------------------------------------
+
     override fun onClick(view: View) {
-        val ViewID = view.id
-        when (ViewID) {
-            R.id.bInputA -> {
-                if (bInputA.isChecked) {
-                    ChangeState(eMatrixState.sInputA)
-                } else {
-                    //Calculate();
-                    ChangeState(eMatrixState.sResult)
-                }
-            }
+        when (view.id) {
+            R.id.bInputA ->
+                changeState(if (bInputA.isChecked) DisplayState.InputA else DisplayState.Result)
 
-            R.id.bInputB -> {
-                if (bInputB.isChecked) {
-                    ChangeState(eMatrixState.sInputB)
-                } else {
-                    //Calculate();
-                    ChangeState(eMatrixState.sResult)
-                }
-            }
-            //case R.id.bToggleAction: {};
-            R.id.bResult -> {
-                //Calculate();
-                ChangeState(eMatrixState.sResult)
-            }
+            R.id.bInputB ->
+                changeState(if (bInputB.isChecked) DisplayState.InputB else DisplayState.Result)
 
-            R.id.bViewToggle -> {
-                matrixGrid.setTextMode(bViewToggle.isChecked)
-            }
+            R.id.bResult -> changeState(DisplayState.Result)
 
-            R.id.bFractionToggle -> {
-                convertDisplayedMatrix(bFractionToggle.isChecked)
-            }
+            R.id.bViewToggle -> matrixGrid.setTextMode(bViewToggle.isChecked)
+
+            R.id.bFractionToggle -> convertDisplayedMatrix(bFractionToggle.isChecked)
 
             R.id.bActivateOcr -> {
-                // launch Ocr capture activity.
                 val intent = Intent(this, OCRActivity::class.java)
-                intent.putExtra(OCRActivity.AutoFocus, true)
-                intent.putExtra(OCRActivity.UseFlash, true)
-
                 startActivityForResult(intent, RC_OCR_CAPTURE)
             }
 
-            R.id.bOpenBuffer -> {
-                dMatrixBuffer.openDrawer(GravityCompat.END)
-            }
+            R.id.bOpenBuffer -> dMatrixBuffer.openDrawer(GravityCompat.END)
 
-            R.id.bAddToBuffer -> {
-                val m = try {
-                    gridMatrixText().toMatrix()
-                } catch (e: Exception) {
-                    Toast.makeText(applicationContext, e.message, Toast.LENGTH_SHORT).show()
-                    return
-                }
-
-                MatrixBuffer.add(m)
-
-                val ID = View.generateViewId()
-                val renameID = View.generateViewId()
-                MatrixIndices.add(ID)
-                RenameIndices.add(renameID)
-
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    )
-                }
-
-                val btn = Button(this).apply {
-                    id = ID
-                    tag = "Matrix ${MatrixBuffer.size}"
-                    text = bufferButtonText(tag as String, m.rows, m.cols)
-                    layoutParams = LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-                    )
-                    setOnClickListener(this@aCalc)
-                }
-
-                val rename = ImageButton(this).apply {
-                    id = renameID
-                    setImageResource(android.R.drawable.ic_menu_edit)
-                    val tv = TypedValue()
-                    context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-                    setBackgroundResource(tv.resourceId)
-                    contentDescription = "Rename matrix"
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        marginEnd = (8 * resources.displayMetrics.density).toInt()
-                    }
-                    setOnClickListener(this@aCalc)
-                }
-
-                row.addView(btn)
-                row.addView(rename)
-                BufferRows.add(row)
-                llMatrixList.addView(row)
-            }
+            R.id.bAddToBuffer -> addToBuffer()
 
             R.id.bClearBuffer -> {
-                MatrixBuffer.clear()
-                for (row in BufferRows)
+                matrixBuffer.clear()
+                for (row in bufferRows)
                     llMatrixList.removeView(row)
-                BufferRows.clear()
-                MatrixIndices.clear()
-                RenameIndices.clear()
+                bufferRows.clear()
+                matrixButtonIds.clear()
+                renameButtonIds.clear()
             }
 
             else -> {
-                val Index = MatrixIndices.indexOf(ViewID)
-                if (Index != -1) {
-                    //MatrixIndices.remove(Index);
-                    val m = MatrixBuffer[Index]
+                // Drawer buttons: load the matrix, or rename it via the pencil.
+                val index = matrixButtonIds.indexOf(view.id)
+                if (index != -1) {
+                    val m = matrixBuffer[index]
                     syncDisplayMode(m.mode)
                     matrixGrid.setValues(valuesOf(m))
                     setActiveWheels(m.rows, m.cols)
                 }
 
-                val renameIndex = RenameIndices.indexOf(ViewID)
+                val renameIndex = renameButtonIds.indexOf(view.id)
                 if (renameIndex != -1)
                     renameMatrix(renameIndex)
             }
         }
-
     }
 
-    /** Buffer button label: the matrix name with its dimensions in a smaller line. */
+    /** Stores the current grid and adds its drawer row with a rename button. */
+    private fun addToBuffer() {
+        val m = try {
+            gridMatrixText().toMatrix()
+        } catch (e: Exception) {
+            Toast.makeText(applicationContext, e.message, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        matrixBuffer.add(m)
+
+        val buttonId = View.generateViewId()
+        val renameButtonId = View.generateViewId()
+        matrixButtonIds.add(buttonId)
+        renameButtonIds.add(renameButtonId)
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val button = Button(this).apply {
+            id = buttonId
+            tag = "Matrix ${matrixBuffer.size}"
+            text = bufferButtonText(tag as String, m.rows, m.cols)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
+            setOnClickListener(this@aCalc)
+        }
+
+        val rename = ImageButton(this).apply {
+            id = renameButtonId
+            setImageResource(android.R.drawable.ic_menu_edit)
+            val tv = TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+            setBackgroundResource(tv.resourceId)
+            contentDescription = "Rename matrix"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = (8 * resources.displayMetrics.density).toInt()
+            }
+            setOnClickListener(this@aCalc)
+        }
+
+        row.addView(button)
+        row.addView(rename)
+        bufferRows.add(row)
+        llMatrixList.addView(row)
+    }
+
+    /** Drawer button label: the matrix name with its dimensions in a smaller line. */
     private fun bufferButtonText(name: String, rows: Int, cols: Int): CharSequence =
         SpannableStringBuilder().apply {
             append(name)
@@ -622,71 +560,61 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
 
     /** Renames a stored matrix, keeping its dimension info on the button. */
     private fun renameMatrix(index: Int) {
-        val btn = findViewById<Button>(MatrixIndices[index])
-        val input = EditText(this).apply {
-            setText(btn.tag as String)
+        val button = findViewById<Button>(matrixButtonIds[index])
+        val nameField = EditText(this).apply {
+            setText(button.tag as String)
             setSelection(text.length)
         }
 
         AlertDialog.Builder(this)
             .setTitle("Rename matrix")
-            .setView(input)
+            .setView(nameField)
             .setPositiveButton("OK") { _, _ ->
-                val name = input.text.toString().ifBlank { "Matrix ${index + 1}" }
-                btn.tag = name
-                val m = MatrixBuffer[index]
-                btn.text = bufferButtonText(name, m.rows, m.cols)
+                val name = nameField.text.toString().ifBlank { "Matrix ${index + 1}" }
+                button.tag = name
+                val m = matrixBuffer[index]
+                button.text = bufferButtonText(name, m.rows, m.cols)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
+    // --- fraction conversion ------------------------------------------------
+
     /**
      * Converts the displayed matrix between fraction and double
-     * representation, updating the stored A/B/C to match.
+     * representation, updating the stored A/B/C to match. Any failure
+     * (malformed cell, value too precise) reverts the toggle.
      */
     private fun convertDisplayedMatrix(toFraction: Boolean) {
-        val m = try {
-            gridMatrixText().toMatrix()
+        val converted = try {
+            val parsed = gridMatrixText().toMatrix()
+            when {
+                toFraction -> toFractionMatrixExact(parsed)
+                parsed.mode == MatrixMode.mDouble -> parsed
+                else -> Matrix(parsed.rows, parsed.cols).also { d ->
+                    for (i in 0 until parsed.rows)
+                        for (j in 0 until parsed.cols)
+                            d[i, j] = parsed[i, j].toDouble()
+                }
+            }
         } catch (e: Exception) {
             Toast.makeText(applicationContext, e.message, Toast.LENGTH_SHORT).show()
             bFractionToggle.isChecked = !toFraction
             return
         }
 
-        val converted =
-            if (toFraction) {
-                try {
-                    toFractionMatrixExact(m)
-                } catch (e: Exception) {
-                    Toast.makeText(applicationContext, e.message, Toast.LENGTH_SHORT).show()
-                    bFractionToggle.isChecked = !toFraction
-                    return
-                }
-            } else if (m.mode == MatrixMode.mDouble) {
-                m
-            } else {
-                Matrix(m.rows, m.cols).also { d ->
-                    for (i in 0 until m.rows)
-                        for (j in 0 until m.cols)
-                            d[i, j] = m[i, j].toDouble()
-                }
-            }
-
-        when (State) {
-            eMatrixState.sInputA -> A = converted
-            eMatrixState.sInputB -> B = converted
-            eMatrixState.sResult -> C = converted
+        when (displayState) {
+            DisplayState.InputA -> A = converted
+            DisplayState.InputB -> B = converted
+            DisplayState.Result -> C = converted
         }
 
         syncDisplayMode(converted.mode)
         matrixGrid.setValues(valuesOf(converted))
     }
 
-    /**
-     * Exact double-to-fraction conversion via the shortest decimal
-     * representation, avoiding lossy multiply-until-integer loops.
-     */
+    /** Exact double-to-fraction conversion; rejects values too precise for Ints. */
     private fun toFractionMatrixExact(m: Matrix): Matrix {
         if (m.mode == MatrixMode.mFraction)
             return m
@@ -695,68 +623,110 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
         for (i in 0 until m.rows)
             for (j in 0 until m.cols) {
                 val v = m[i, j] as Double
-                val decimal = BigDecimal(v.toString()).stripTrailingZeros()
-                var numerator = decimal.unscaledValue()
-                var scale = decimal.scale()
-                if (scale < 0) {
-                    numerator = numerator.multiply(BigInteger.TEN.pow(-scale))
-                    scale = 0
-                }
-                val denominator = BigInteger.TEN.pow(scale)
-                val limit = BigInteger.valueOf(Int.MAX_VALUE.toLong())
-                require(numerator.abs() <= limit && denominator <= limit) {
-                    "Value $v is too precise for a fraction"
-                }
+                val fraction = decimalToFractionText(v.toString())
+                    ?: throw IllegalArgumentException("Value $v is too precise for a fraction")
+                val (numerator, denominator) = fraction.split('/')
                 result[i, j] = Fraction(numerator.toInt(), denominator.toInt())
             }
         return result
     }
 
-    private fun Calculate() {
+    /**
+     * OCR import post-processing: when the scanned matrix contains
+     * fractions, float tokens are coerced to fractions (0.5 -> 1/2).
+     * Returns the rewritten text, the (row, col) cells that failed and the
+     * offending values.
+     */
+    private fun coerceOcrImport(text: String): Triple<String, List<Pair<Int, Int>>, String> {
+        if (!text.contains('/'))
+            return Triple(text, emptyList(), "")
+
+        val failed = ArrayList<Pair<Int, Int>>()
+        val reasons = ArrayList<String>()
+        val rows = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+        val coerced = rows.mapIndexed { r, line ->
+            line.split(' ', '\t').filter { it.isNotEmpty() }.mapIndexed { c, token ->
+                if (!DECIMAL_TOKEN.matches(token))
+                    return@mapIndexed token
+
+                val fraction = decimalToFractionText(token)
+                if (fraction != null) {
+                    fraction
+                } else {
+                    failed.add(r to c)
+                    reasons.add(token)
+                    "0"
+                }
+            }.joinToString(" ")
+        }.joinToString("\n")
+
+        return Triple(coerced, failed, reasons.joinToString(", "))
+    }
+
+    /** Exact decimal to reduced "a/b" via the shortest representation. */
+    private fun decimalToFractionText(value: String): String? =
+        try {
+            val decimal = BigDecimal(value).stripTrailingZeros()
+            var numerator = decimal.unscaledValue()
+            var scale = decimal.scale()
+            if (scale < 0) {
+                numerator = numerator.multiply(BigInteger.TEN.pow(-scale))
+                scale = 0
+            }
+            var denominator = BigInteger.TEN.pow(scale)
+
+            val gcd = numerator.gcd(denominator)
+            numerator = numerator.divide(gcd)
+            denominator = denominator.divide(gcd)
+
+            val limit = BigInteger.valueOf(Int.MAX_VALUE.toLong())
+            if (numerator.abs() > limit || denominator > limit) null
+            else "${numerator.toInt()}/${denominator.toInt()}"
+        } catch (e: Exception) {
+            null
+        }
+
+    // --- calculation --------------------------------------------------------
+
+    private fun calculate() {
         when (currentOperation()) {
             "Sum" -> {
-                if (A == null && B != null)
-                    A = Matrix(B!!.rows, B!!.cols)
+                B?.let { if (A == null) A = Matrix(it.rows, it.cols) }
+                A?.let { if (B == null) B = Matrix(it.rows, it.cols) }
 
-                if (B == null && A != null)
-                    B = Matrix(A!!.rows, A!!.cols)
-
-                if (A != null && B != null) {
+                C = if (A != null && B != null) {
                     val (a, b) = sameMode(A!!, B!!)
-                    C = if (bToggleAction.isChecked) a - b else a + b
-                } else
-                    C = Matrix(0, 0)
+                    if (bToggleAction.isChecked) a - b else a + b
+                } else {
+                    Matrix(0, 0)
+                }
             }
 
             "Mul" -> {
-                if (A == null && B != null)
-                    A = Matrix(B!!.cols, B!!.rows)
-                if (B == null && A != null)
-                    B = Matrix(A!!.cols, A!!.rows)
+                B?.let { if (A == null) A = Matrix(it.cols, it.rows) }
+                A?.let { if (B == null) B = Matrix(it.cols, it.rows) }
 
-                if (A != null && B != null) {
+                C = if (A != null && B != null) {
                     val (a, b) = sameMode(A!!, B!!)
-                    C = a * b
-                } else
-                    C = Matrix(0, 0)
+                    a * b
+                } else {
+                    Matrix(0, 0)
+                }
             }
 
-            //case "Pow": {for (int i=0; i<R= MatrixOperator.times(A,B);} break;
-            "Transp" -> {
-                val a = A ?: Matrix(1, 1)
-                C = a.transpose()
-            }
+            // "Pow" is not implemented yet.
+            "Transp" -> C = (A ?: Matrix(1, 1)).transpose()
+
             "Det" -> {
                 val result = Matrix(1, 1, A?.mode ?: MatrixMode.mDouble)
                 result[0, 0] = A?.det() ?: result.initNumber()
                 C = result
             }
+
             "REF" -> {}
         }
     }
-
-    private fun currentOperation(): String =
-        sOPChoice.selectedItem as String
 
     /** DFMlib requires both operands in the same mode; promote doubles to fractions. */
     private fun sameMode(a: Matrix, b: Matrix): Pair<Matrix, Matrix> =
@@ -766,39 +736,43 @@ class aCalc : AppCompatActivity(), View.OnClickListener, AdapterView.OnItemSelec
             else -> a to b.toFractionMatrix()
         }
 
+    // --- activity plumbing --------------------------------------------------
+
     override fun onBackPressed() {
-        if (this.dMatrixBuffer.isDrawerOpen(GravityCompat.END)) {
-            this.dMatrixBuffer.closeDrawer(GravityCompat.END)
-        } else {
+        if (dMatrixBuffer.isDrawerOpen(GravityCompat.END))
+            dMatrixBuffer.closeDrawer(GravityCompat.END)
+        else
             super.onBackPressed()
-        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == RC_OCR_CAPTURE) {
-            if (resultCode == Activity.RESULT_OK) {
-                if (data != null) {
-                    val text = data.getStringExtra(OCRActivity.TextBlockObject)
-                    /*statusMessage.setText(R.string.ocr_success);
-                    textValue.setText(text);*/
-                    syncDisplayMode(
-                        if (text?.contains('/') == true) MatrixMode.mFraction
-                        else MatrixMode.mDouble
-                    )
-                    matrixGrid.loadFromText(text ?: "")
-                    val (gridRows, gridCols) = matrixGrid.dimensions()
-                    setActiveWheels(gridRows, gridCols)
-                    Log.d(TAG, "Text read: " + text)
-                } else {
-                    //statusMessage.setText(R.string.ocr_failure);
-                    Log.d(TAG, "No Text captured, intent data is null")
-                }
-            } else {
-                /*statusMessage.setText(String.format(getString(R.string.ocr_error),
-                        CommonStatusCodes.getStatusCodeString(resultCode)));*/
-            }
-        } else {
+        if (requestCode != RC_OCR_CAPTURE) {
             super.onActivityResult(requestCode, resultCode, data)
+            return
         }
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            Log.d(TAG, "No matrix captured")
+            return
+        }
+
+        val text = data.getStringExtra(OCRActivity.TextBlockObject) ?: ""
+
+        // Fraction-aware import: fractions enable fraction mode and floats
+        // are coerced (0.5 -> 1/2); failures become orange zeroes.
+        val (importText, failed, reasons) = coerceOcrImport(text)
+        syncDisplayMode(if (text.contains('/')) MatrixMode.mFraction else MatrixMode.mDouble)
+        matrixGrid.loadFromText(importText)
+        val (gridRows, gridCols) = matrixGrid.dimensions()
+        setActiveWheels(gridRows, gridCols)
+
+        val pending = data.getIntArrayExtra(OCRActivity.PendingCells)
+        matrixGrid.setPendingCells(
+            (pending?.toList()?.chunked(2)?.map { it[0] to it[1] } ?: emptyList()) + failed
+        )
+
+        if (reasons.isNotEmpty())
+            Toast.makeText(this, "Too precise for a fraction: $reasons", Toast.LENGTH_LONG).show()
+
+        Log.d(TAG, "Imported matrix: $importText")
     }
 }

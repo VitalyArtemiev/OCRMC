@@ -5,8 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.text.TextPaint
 import android.util.AttributeSet
 import android.view.View
+import androidx.core.content.ContextCompat
+import artemiev.ocrmc.R
+import artemiev.ocrmc.ocr.detection.Detection
 import artemiev.ocrmc.ocr.engine.OcrBlock
 
 /**
@@ -24,21 +28,41 @@ class OcrOverlayView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private var blocks: List<OcrBlock> = emptyList()
+    private var detections: List<Detection> = emptyList()
     private var imageWidth = 0
     private var imageHeight = 0
 
-    private val boxPaint = Paint().apply {
+    private val ocrBoxPaint = Paint().apply {
         style = Paint.Style.STROKE
         strokeWidth = 4f
         color = Color.argb(200, 0, 230, 118)
     }
 
+    // YOLO element boxes with their class numbers on top.
+    private val detectionPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = ContextCompat.getColor(context, R.color.colorAccent)
+    }
+    private val detectionTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 13f * resources.displayMetrics.density
+        isFakeBoldText = true
+        setShadowLayer(4f, 0f, 0f, Color.BLACK)
+    }
+
     /**
-     * Replaces the displayed blocks. [imageWidth]/[imageHeight] are the
-     * dimensions of the upright image the boxes belong to.
+     * Replaces the displayed blocks and detections. [imageWidth]/[imageHeight]
+     * are the dimensions of the upright image the boxes belong to.
      */
-    fun update(blocks: List<OcrBlock>, imageWidth: Int, imageHeight: Int) {
+    fun update(
+        blocks: List<OcrBlock>,
+        detections: List<Detection>,
+        imageWidth: Int,
+        imageHeight: Int
+    ) {
         this.blocks = blocks
+        this.detections = detections
         this.imageWidth = imageWidth
         this.imageHeight = imageHeight
         invalidate()
@@ -48,10 +72,15 @@ class OcrOverlayView @JvmOverloads constructor(
      * Returns the block containing the given view coordinate, or null.
      */
     fun blockAt(viewX: Float, viewY: Float): OcrBlock? {
+        val point = toImagePoint(viewX, viewY) ?: return null
+        return blocks.firstOrNull { it.boundingBox.contains(point.first, point.second) }
+    }
+
+    /** Converts a view coordinate to upright image coordinates, or null. */
+    fun toImagePoint(viewX: Float, viewY: Float): Pair<Int, Int>? {
         val scale = scale() ?: return null
-        val imageX = ((viewX - dx(scale)) / scale).toInt()
-        val imageY = ((viewY - dy(scale)) / scale).toInt()
-        return blocks.firstOrNull { it.boundingBox.contains(imageX, imageY) }
+        return ((viewX - dx(scale)) / scale).toInt() to
+            ((viewY - dy(scale)) / scale).toInt()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -69,7 +98,25 @@ class OcrOverlayView @JvmOverloads constructor(
                     block.boundingBox.right * scale + dx,
                     block.boundingBox.bottom * scale + dy
                 ),
-                boxPaint
+                ocrBoxPaint
+            )
+        }
+
+        // Model detections: matrix containers get a heavier stroke, every box
+        // carries its class number just above it.
+        for (detection in detections) {
+            val box = detection.boundingBox
+            val rect = RectF(
+                box.left * scale + dx, box.top * scale + dy,
+                box.right * scale + dx, box.bottom * scale + dy
+            )
+            detectionPaint.strokeWidth = if (detection.element.isMatrix) 6f else 3f
+            canvas.drawRect(rect, detectionPaint)
+            canvas.drawText(
+                detection.element.ordinal.toString(),
+                rect.left,
+                maxOf(rect.top - 6f, detectionTextPaint.textSize),
+                detectionTextPaint
             )
         }
     }

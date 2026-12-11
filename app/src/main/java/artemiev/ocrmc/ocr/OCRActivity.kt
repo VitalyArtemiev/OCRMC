@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.util.Log
 import android.util.Size
@@ -12,6 +14,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.widget.ToggleButton
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
@@ -26,7 +29,10 @@ import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import artemiev.ocrmc.R
+import artemiev.ocrmc.ocr.detection.Detection
 import artemiev.ocrmc.ocr.detection.LiteRtMatrixDetector
+import artemiev.ocrmc.ocr.detection.MatrixReconstruction
+import artemiev.ocrmc.ocr.detection.MatrixReconstructor
 import artemiev.ocrmc.ocr.engine.MlKitOcrEngine
 import artemiev.ocrmc.ocr.engine.OcrEngine
 import com.google.android.material.snackbar.Snackbar
@@ -41,26 +47,61 @@ class OCRActivity : AppCompatActivity() {
         private const val RC_HANDLE_CAMERA_PERM = 2
 
         // Constants used to pass extra data in the intent
-        const val AutoFocus = "AutoFocus"
-        const val UseFlash = "UseFlash"
         const val TextBlockObject = "String"
+        // Flattened (row, col) pairs of cells the model could not read
+        // (other_member); the grid shows them as orange zeroes until edited.
+        const val PendingCells = "PendingCells"
     }
 
     private var camera: Camera? = null
     private lateinit var previewView: PreviewView
     private lateinit var overlay: OcrOverlayView
+    private var analysis: ImageAnalysis? = null
+
+    // Keeps analysis frames upright: Preview follows the display by itself,
+    // but ImageAnalysis.targetRotation is frozen at bind time, so a device
+    // flip without activity recreation would feed both engines 180°-off
+    // images while the preview still looks right.
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            val rotation = previewView.display?.rotation ?: return
+            analysis?.targetRotation = rotation
+        }
+    }
+
+    private var loggedFrameInfo = false
 
     // Swappable recognition engine; ML Kit today, custom matrix model later.
     private val ocrEngine: OcrEngine = MlKitOcrEngine()
     // YOLO26 matrix-element detector; null until the model ships in assets.
     private var matrixDetector: LiteRtMatrixDetector? = null
+
+    // Latest frame with its detections; OCR runs once at capture time.
+    private class FrameSnapshot(
+        val bitmap: Bitmap,
+        val rotation: Int,
+        val detections: List<Detection>
+    )
+
+    @Volatile
+    private var latestSnapshot: FrameSnapshot? = null
+
+    // Structure-only reconstruction of the latest frame (values come from
+    // the OCR pass at capture time); drives the tap hit-test and the hint.
+    @Volatile
+    private var reconstruction: MatrixReconstruction? = null
+
+    private var captureSnackbar: Snackbar? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
 
     // Helper objects for detecting taps and pinches.
     private lateinit var gestureDetector: GestureDetector
     private lateinit var scaleGestureDetector: ScaleGestureDetector
 
-    private var useFlash = false
+    private lateinit var bFlash: ToggleButton
+    private val ocrPrefs by lazy { getSharedPreferences("ocr", MODE_PRIVATE) }
 
     /**
      * Initializes the UI and the camera pipeline.
@@ -74,8 +115,13 @@ class OCRActivity : AppCompatActivity() {
 
         matrixDetector = LiteRtMatrixDetector.create(this)
 
-        // read parameters from the intent used to launch the activity.
-        useFlash = intent.getBooleanExtra(UseFlash, false)
+        // Flash state persists across captures; off by default on first launch.
+        bFlash = findViewById(R.id.bFlash)
+        bFlash.isChecked = ocrPrefs.getBoolean("flash", false)
+        bFlash.setOnCheckedChangeListener { _, checked ->
+            ocrPrefs.edit().putBoolean("flash", checked).apply()
+            camera?.cameraControl?.enableTorch(checked)
+        }
 
         // Check for the camera permission before accessing the camera.  If the
         // permission is not granted yet, request permission.
@@ -158,19 +204,25 @@ class OCRActivity : AppCompatActivity() {
                 analysis.setAnalyzer(analysisExecutor) { imageProxy ->
                     analyzeFrame(imageProxy)
                 }
+                this.analysis = analysis
 
                 cameraProvider.unbindAll()
                 camera = cameraProvider.bindToLifecycle(
                     this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis
                 )
 
-                if (useFlash)
+                if (bFlash.isChecked)
                     camera?.cameraControl?.enableTorch(true)
             } catch (e: Exception) {
                 Log.e(TAG, "Unable to start camera source.", e)
             }
         }, ContextCompat.getMainExecutor(this))
     }
+
+    /** Dimensions of the frame after applying its rotation. */
+    private fun uprightSize(bitmap: Bitmap, rotation: Int): Pair<Int, Int> =
+        if (rotation % 180 == 0) bitmap.width to bitmap.height
+        else bitmap.height to bitmap.width
 
     /**
      * Runs the recognition engine on a single frame and publishes the result
@@ -181,20 +233,38 @@ class OCRActivity : AppCompatActivity() {
         val rotation = imageProxy.imageInfo.rotationDegrees
         imageProxy.close()
 
-        // Exercises the full YOLO26 pipeline (load, letterbox, inference,
-        // decode, NMS) whenever the model is present; detections feed the
-        // overlay once MatrixReconstructor is implemented.
-        matrixDetector?.detect(bitmap, rotation) { detections ->
-            Log.d(TAG, "Matrix model detected ${detections.size} elements")
+        if (!loggedFrameInfo) {
+            loggedFrameInfo = true
+            Log.i(TAG, "Analysis frames ${bitmap.width}x${bitmap.height}, rotation $rotation deg")
         }
 
-        ocrEngine.recognize(bitmap, rotation) { blocks ->
-            // The engine reports boxes in the upright (rotated) image space.
-            val imageWidth = if (rotation % 180 == 0) bitmap.width else bitmap.height
-            val imageHeight = if (rotation % 180 == 0) bitmap.height else bitmap.width
+        // With the model present the per-frame loop stays YOLO-only (fast,
+        // cool, uncluttered); OCR runs once when the user captures.
+        val detector = matrixDetector
+        if (detector != null) {
+            detector.detect(bitmap, rotation) { detections ->
+                latestSnapshot = FrameSnapshot(bitmap, rotation, detections)
+                val structure = MatrixReconstructor.reconstruct(detections, emptyList())
 
+                val (imageWidth, imageHeight) = uprightSize(bitmap, rotation)
+
+                runOnUiThread {
+                    val hadMatrix = reconstruction != null
+                    reconstruction = structure
+                    overlay.update(emptyList(), detections, imageWidth, imageHeight)
+                    if (!hadMatrix && structure != null)
+                        Snackbar.make(overlay, "Matrix detected - tap it to capture",
+                            Snackbar.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+
+        // Fallback without the model: live OCR with tap-a-block capture.
+        ocrEngine.recognize(bitmap, rotation) { blocks ->
+            val (imageWidth, imageHeight) = uprightSize(bitmap, rotation)
             runOnUiThread {
-                overlay.update(blocks, imageWidth, imageHeight)
+                overlay.update(blocks, emptyList(), imageWidth, imageHeight)
             }
         }
     }
@@ -226,8 +296,8 @@ class OCRActivity : AppCompatActivity() {
         val listener = DialogInterface.OnClickListener { _, _ -> finish() }
 
         val builder = AlertDialog.Builder(this)
-        builder.setTitle("Multitracker sample")
-                .setMessage("This application cannot run because it does not have the camera permission.  The application will now exit.")
+        builder.setTitle("Camera permission required")
+                .setMessage("Matrix capture needs the camera. The app will now exit.")
                 .setPositiveButton("OK", listener)
                 .show()
     }
@@ -244,6 +314,16 @@ class OCRActivity : AppCompatActivity() {
         val location = IntArray(2)
         overlay.getLocationOnScreen(location)
 
+        // Tapping inside a detected matrix container captures it; OCR runs
+        // once on the frozen frame to read the values.
+        reconstruction?.let { (_, container) ->
+            val point = overlay.toImagePoint(rawX - location[0], rawY - location[1])
+            if (point != null && container.contains(point.first, point.second)) {
+                captureMatrix()
+                return true
+            }
+        }
+
         val block = overlay.blockAt(rawX - location[0], rawY - location[1])
         if (block != null) {
             val data = Intent()
@@ -255,6 +335,44 @@ class OCRActivity : AppCompatActivity() {
 
         Log.d(TAG, "no text detected")
         return false
+    }
+
+    /**
+     * Runs OCR once on the latest frame and returns the reconstructed matrix.
+     * Recognition is deferred to capture time to keep the per-frame loop
+     * YOLO-only and the preview free of OCR clutter.
+     */
+    private fun captureMatrix() {
+        val snapshot = latestSnapshot ?: return
+        if (captureSnackbar != null)
+            return
+
+        captureSnackbar = Snackbar.make(overlay, "Recognizing matrix…", Snackbar.LENGTH_INDEFINITE)
+            .also { it.show() }
+
+        ocrEngine.recognize(snapshot.bitmap, snapshot.rotation) { blocks ->
+            runOnUiThread {
+                val result = MatrixReconstructor.reconstruct(snapshot.detections, blocks)
+                captureSnackbar?.dismiss()
+                captureSnackbar = null
+
+                if (result == null) {
+                    Snackbar.make(overlay, "Could not read the matrix - try again",
+                        Snackbar.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+
+                val data = Intent()
+                data.putExtra(TextBlockObject, result.matrix.toMatrixText())
+                data.putExtra(
+                    PendingCells,
+                    result.matrix.pendingCells()
+                        .flatMap { listOf(it.first, it.second) }.toIntArray()
+                )
+                setResult(Activity.RESULT_OK, data)
+                finish()
+            }
+        }
     }
 
     private inner class CaptureGestureListener : GestureDetector.SimpleOnGestureListener() {
@@ -294,10 +412,30 @@ class OCRActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager)
+            .registerDisplayListener(displayListener, null)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (getSystemService(DISPLAY_SERVICE) as DisplayManager)
+            .unregisterDisplayListener(displayListener)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        ocrEngine.close()
-        matrixDetector?.close()
+        // Stop feeding frames, then close the detector ON the analysis thread:
+        // freeing the interpreter while a run() is in flight segfaults in
+        // LiteRT's native layer.
+        analysis?.clearAnalyzer()
+        latestSnapshot = null
+        analysisExecutor.execute {
+            matrixDetector?.close()
+            matrixDetector = null
+        }
         analysisExecutor.shutdown()
+        ocrEngine.close()
     }
 }
