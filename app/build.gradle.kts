@@ -41,7 +41,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.constraintlayout:constraintlayout:2.2.2")
     implementation("com.google.android.material:material:1.14.0")
-    implementation("me.vital:dflib:0.1")
 
     implementation("androidx.camera:camera-core:1.7.0")
     implementation("androidx.camera:camera-camera2:1.7.0")
@@ -50,6 +49,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // On-device runtime for the YOLO26 matrix-element model (see ocr/detection).
     implementation("com.google.ai.edge.litert:litert:2.4.1")
+
+    implementation("me.vital:dfmlib:0.2")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
